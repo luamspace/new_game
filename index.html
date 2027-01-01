@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jogo da Cobrinha</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 14px;
+    background: #14213d; color: #f5f5f5; font-family: system-ui, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  header, #board { width: min(94vw, calc(100dvh - 130px), 520px); }
+  header { min-width: min(94vw, 340px); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .score { white-space: nowrap; font-size: 1.1rem; }
+  .score b { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+  button {
+    min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px;
+    background: #fca311; color: #14213d; font: 700 1rem system-ui, sans-serif;
+    cursor: pointer; touch-action: manipulation;
+  }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #board { position: relative; aspect-ratio: 1; }
+  canvas { display: block; width: 100%; height: 100%; border-radius: 12px; background: #0b132b; }
+  #message {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 20px; border-radius: 12px; background: #0b132bb8;
+    text-align: center; white-space: pre-line; font-size: 1.25rem; font-weight: 600; line-height: 1.5;
+    pointer-events: none;
+  }
+  #message[hidden] { display: none; }
+  footer { font-size: .9rem; color: #c3cbdc; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="score">Pontos: <b id="score">0</b></div>
+  <div class="score">Recorde: <b id="best">0</b></div>
+  <button id="restart" type="button">Reiniciar</button>
+</header>
+<div id="board">
+  <canvas id="game" aria-label="Tabuleiro do jogo da cobrinha"></canvas>
+  <div id="message" role="status"></div>
+</div>
+<footer>Deslize o dedo para virar, ou use as setas / WASD</footer>
+
+<script>
+const N = 20; // células por lado
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const KEYS = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right'
+};
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
+
+// O armazenamento pode estar bloqueado; o jogo funciona sem ele.
+let best = 0;
+try { best = Number(localStorage.getItem('snake-best')) || 0; } catch {}
+
+let snake, dir, queue, food, score, state, timer;
+
+function reset() {
+  clearTimeout(timer);
+  snake = [[8, 10], [7, 10], [6, 10]];
+  dir = DIRS.right;
+  queue = [];
+  score = 0;
+  state = 'ready';
+  placeFood();
+  showScore();
+  showMessage('Deslize ou aperte uma seta\npara começar');
+  draw();
+}
+
+function placeFood() {
+  const free = [];
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++)
+      if (!snake.some(s => s[0] === x && s[1] === y)) free.push([x, y]);
+  food = free[Math.floor(Math.random() * free.length)] || null;
+}
+
+function turn(name) {
+  if (state === 'over') return;
+  const next = DIRS[name];
+  // Compara com a última curva pendente, para aceitar curvas rápidas sem dar ré.
+  const last = queue.length ? queue[queue.length - 1] : dir;
+  const reverse = next[0] === -last[0] && next[1] === -last[1];
+  if (next !== last && !reverse && queue.length < 2) queue.push(next);
+  if (state !== 'playing' && !(state === 'ready' && reverse)) {
+    state = 'playing';
+    showMessage('');
+    schedule();
+  }
+}
+
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(step, Math.max(70, 150 - score * 2));
+}
+
+function step() {
+  if (queue.length) dir = queue.shift();
+  const x = snake[0][0] + dir[0], y = snake[0][1] + dir[1];
+  const ate = food[0] === x && food[1] === y;
+  // A cauda sai do lugar neste passo, a não ser que a cobra cresça.
+  const body = ate ? snake : snake.slice(0, -1);
+  if (x < 0 || y < 0 || x >= N || y >= N || body.some(s => s[0] === x && s[1] === y))
+    return end('Fim de jogo!');
+  snake = [[x, y], ...body];
+  if (ate) {
+    score++;
+    placeFood();
+    showScore();
+    if (!food) return end('Você venceu!');
+  }
+  draw();
+  schedule();
+}
+
+function end(title) {
+  state = 'over';
+  draw();
+  showMessage(`${title}\nPontos: ${score}\nToque em Reiniciar`);
+}
+
+function showScore() {
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('snake-best', best); } catch {}
+  }
+  $('score').textContent = score;
+  $('best').textContent = best;
+}
+
+function showMessage(text) {
+  $('message').textContent = text;
+  $('message').hidden = !text;
+}
+
+function draw() {
+  const c = canvas.width / N;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (food) {
+    ctx.fillStyle = '#ef476f';
+    ctx.beginPath();
+    ctx.arc((food[0] + .5) * c, (food[1] + .5) * c, c * .4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  snake.forEach(([x, y], i) => {
+    ctx.fillStyle = i ? '#06d6a0' : '#b8ffe9';
+    ctx.fillRect(x * c + c * .05, y * c + c * .05, c * .9, c * .9);
+  });
+}
+
+function resize() {
+  canvas.width = canvas.height = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
+  draw();
+}
+
+addEventListener('keydown', e => {
+  if (KEYS[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    turn(KEYS[e.code]);
+  }
+});
+
+// Deslizar: vira assim que o dedo anda 24px, sem esperar soltar.
+let touch = null;
+addEventListener('pointerdown', e => {
+  if (e.isPrimary && !e.target.closest('button')) touch = [e.clientX, e.clientY];
+});
+addEventListener('pointermove', e => {
+  if (!touch || !e.isPrimary) return;
+  const dx = e.clientX - touch[0], dy = e.clientY - touch[1];
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+  touch = [e.clientX, e.clientY];
+});
+for (const type of ['pointerup', 'pointercancel'])
+  addEventListener(type, e => { if (e.isPrimary) touch = null; });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'playing') {
+    clearTimeout(timer);
+    state = 'paused';
+    showMessage('Pausado\nDeslize ou aperte uma seta');
+  }
+});
+
+$('restart').addEventListener('click', e => { e.currentTarget.blur(); reset(); });
+addEventListener('resize', resize);
+reset();
+resize();
+</script>
+</body>
+</html>
